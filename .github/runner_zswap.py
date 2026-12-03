@@ -44,6 +44,11 @@ class Unsafe(RuntimeError):
     pass
 
 
+class CompressedSwap(Unsafe):
+    """The runner already compresses its swap (zram): zswap is not stacked on
+    it, and the gate command runs unchanged without a trial."""
+
+
 def integer(value):
     if not re.fullmatch(r"\d+", value):
         raise Unsafe(f"Invalid unsigned integer: {value!r}")
@@ -93,7 +98,7 @@ def swaps(text):
     if not result:
         raise Unsafe("No active ordinary disk swap")
     if any(re.search(r"(?:^|/)zram\d+$", os.path.realpath(x["name"])) for x in result):
-        raise Unsafe("Active zram swap: do not stack compression")
+        raise CompressedSwap("Active zram swap: do not stack compression")
     return result
 
 
@@ -307,6 +312,8 @@ def ensure_debugfs(fs, evidence):
 
 
 def prepare(fs, anchor_pid, evidence):
+    # Compressed swap ends the trial before anything is mounted or written.
+    swaps(fs.read("/proc/swaps"))
     evidence.update(original_parameters=fs.parameters(), writes=[],
                     configuration=configuration(fs), kernel=platform.uname()._asdict(),
                     cmdline=fs.read("/proc/cmdline"))
@@ -458,6 +465,13 @@ def run(args):
     state = privileged("_prepare", os.getpid())
     state["image"] = {key: os.environ.get(key) for key in ("ImageOS", "ImageVersion")}
     save(directory / "prepare.json", state)
+    if state.get("status") == "skipped" and not state.get("privileged_exit"):
+        # Compressed swap: nothing was changed; the gate runs unchanged.
+        code = subprocess.call(args.command)
+        save(directory / "result.json", dict(command=args.command, trial="skipped",
+                                             reason=state.get("reason"),
+                                             gate_returncode=code))
+        return code if code >= 0 else 128 - code
     if state.get("status") != "prepared" or state.get("privileged_exit"):
         return 2
     result = dict(command=args.command, native_timeout_override=None,
@@ -573,6 +587,15 @@ def main():
                 prepare(Linux(), args.pid, record)
             else:
                 record = with_kernel(Linux(), args.pid, args.child_pid)
+            print(json.dumps(record, ensure_ascii=False))
+            return 0
+        except CompressedSwap as exc:
+            if args.action != "_prepare":
+                record.update(status="failed", error=f"{type(exc).__name__}: {exc}")
+                print(json.dumps(record, ensure_ascii=False))
+                return 2
+            record.update(status="skipped", reason=str(exc),
+                          kernel=platform.uname()._asdict())
             print(json.dumps(record, ensure_ascii=False))
             return 0
         except Exception as exc:
