@@ -21,6 +21,8 @@ import time
 
 PARAMS = ("enabled", "max_pool_percent", "compressor", "zpool",
           "accept_threshold_percent", "shrinker_enabled")
+# Newer kernels have no zpool parameter: zswap always uses zsmalloc there.
+OPTIONAL_PARAMS = ("zpool",)
 COUNTERS = ("pool_total_size", "stored_pages", "pool_limit_hit",
             "written_back_pages", "reject_reclaim_fail", "reject_alloc_fail",
             "reject_kmemcache_fail", "reject_compress_fail",
@@ -154,7 +156,8 @@ class Linux:
         return self.read(name)
 
     def parameters(self):
-        return {key: self.read(f"/sys/module/zswap/parameters/{key}") for key in PARAMS}
+        return {key: (self.optional if key in OPTIONAL_PARAMS else self.read)(
+                    f"/sys/module/zswap/parameters/{key}") for key in PARAMS}
 
     def zswap_counters(self):
         return {x: integer(self.read(f"/sys/kernel/debug/zswap/{x}")) for x in COUNTERS}
@@ -326,7 +329,7 @@ def prepare(fs, anchor_pid, evidence):
         before["zswap_telemetry"] = "available_before_activation"
         if before["zswap"]["pool_total_size"] or before["zswap"]["stored_pages"]:
             raise Unsafe("Initial compressed pool is not empty; no draining/reset permitted")
-    if not before["parameters"]["compressor"] or not before["parameters"]["zpool"]:
+    if not before["parameters"]["compressor"] or before["parameters"]["zpool"] == "":
         raise Unsafe("Cannot establish existing compressor/allocator")
     enabled(before["parameters"]["enabled"])
     integer(before["parameters"]["max_pool_percent"])
