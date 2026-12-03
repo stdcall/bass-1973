@@ -1,9 +1,9 @@
 Tinymist cache-policy patch
 ==========================
 
-Upstream: [Tinymist 0.15.8](https://github.com/Myriad-Dreamin/tinymist/tree/32f908199ee17ea295512bbc27166e890c438175).
+Upstream: [Tinymist 0.15.12](https://github.com/Myriad-Dreamin/tinymist/tree/9681433b09c3ae15b9794a42a399fecec0aa0747).
 Copyright 2023–2025 Myriad Dreamin, Nathan Varner.
-License: Apache-2.0; [the exact upstream LICENSE](https://github.com/Myriad-Dreamin/tinymist/blob/32f908199ee17ea295512bbc27166e890c438175/LICENSE).
+License: Apache-2.0; [the exact upstream LICENSE](https://github.com/Myriad-Dreamin/tinymist/blob/9681433b09c3ae15b9794a42a399fecec0aa0747/LICENSE).
 
 The accompanying cache-policy.patch modifies the CLI lint compilation and
 expression-value tracing. It adds memo-cache eviction after the initial
