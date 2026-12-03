@@ -21,6 +21,11 @@ import time
 
 PARAMS = ("enabled", "max_pool_percent", "compressor", "zpool",
           "accept_threshold_percent", "shrinker_enabled")
+# Newer kernels have no zpool parameter: zswap always uses zsmalloc there.
+OPTIONAL_PARAMS = ("zpool",)
+# Kernel series whose mm/zswap.c was read: a disabled zswap_init skips
+# zswap_setup, and the runtime enabled setter runs it, creating the counters.
+LAZY_REVIEWED = ("6.17", "7.0")
 COUNTERS = ("pool_total_size", "stored_pages", "pool_limit_hit",
             "written_back_pages", "reject_reclaim_fail", "reject_alloc_fail",
             "reject_kmemcache_fail", "reject_compress_fail",
@@ -154,7 +159,8 @@ class Linux:
         return self.read(name)
 
     def parameters(self):
-        return {key: self.read(f"/sys/module/zswap/parameters/{key}") for key in PARAMS}
+        return {key: (self.optional if key in OPTIONAL_PARAMS else self.read)(
+                    f"/sys/module/zswap/parameters/{key}") for key in PARAMS}
 
     def zswap_counters(self):
         return {x: integer(self.read(f"/sys/kernel/debug/zswap/{x}")) for x in COUNTERS}
@@ -314,10 +320,12 @@ def prepare(fs, anchor_pid, evidence):
         before["zswap_telemetry"] = "unavailable_before_activation"
         if enabled(before["parameters"]["enabled"]):
             raise Unsafe("Enabled zswap has no counter directory")
-        if not re.match(r"^6\.17(?:\.|-|$)", evidence["kernel"]["release"]):
+        series = next((s for s in LAZY_REVIEWED if re.match(
+            r"^" + re.escape(s) + r"(?:\.|-|$)", evidence["kernel"]["release"])), None)
+        if series is None:
             raise Unsafe("Missing counter directory on an unreviewed kernel lifecycle")
         evidence["lazy_initialization"] = dict(
-            source="https://github.com/torvalds/linux/blob/v6.17/mm/zswap.c",
+            source=f"https://github.com/torvalds/linux/blob/v{series}/mm/zswap.c",
             basis="Disabled zswap_init skips zswap_setup; runtime enabled setter calls setup, which creates debugfs counters.",
             qualification="Missing directory permits this reviewed path but does not prove internal UNINIT; full post-enable telemetry remains mandatory.",
             preactivation_counters=None)
@@ -326,7 +334,7 @@ def prepare(fs, anchor_pid, evidence):
         before["zswap_telemetry"] = "available_before_activation"
         if before["zswap"]["pool_total_size"] or before["zswap"]["stored_pages"]:
             raise Unsafe("Initial compressed pool is not empty; no draining/reset permitted")
-    if not before["parameters"]["compressor"] or not before["parameters"]["zpool"]:
+    if not before["parameters"]["compressor"] or before["parameters"]["zpool"] == "":
         raise Unsafe("Cannot establish existing compressor/allocator")
     enabled(before["parameters"]["enabled"])
     integer(before["parameters"]["max_pool_percent"])
